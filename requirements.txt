@@ -1,0 +1,4 @@
+deepagents>=0.7.44,<1
+langchain-mcp-adapters
+langchain-anthropic
+langgraph-checkpoint-sqlite

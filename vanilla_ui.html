@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DairyAnalytics Vanilla</title>
+<style>
+*{box-sizing:border-box} body{font:16px/1.5 system-ui,sans-serif;background:#f1f5f9;color:#102637;margin:0}
+main{max-width:860px;margin:auto;padding:20px} header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:clamp(22px,6vw,32px);line-height:1.15} p{margin:0 0 10px}
+article,form{padding:16px;background:white;border-radius:12px;margin:12px 0;border:1px solid #d5e0e9}
+.question{font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere} .answer{white-space:pre-wrap;overflow-wrap:anywhere}
+textarea{width:100%;font:inherit;min-height:86px;padding:12px;border:1px solid #8da3b4;border-radius:8px;resize:vertical}
+button{font:inherit;padding:8px 14px;border:1px solid #7d93a3;border-radius:8px;background:white;color:#102637;cursor:pointer}
+button[type=submit]{background:#12614d;border-color:#12614d;color:white} button:disabled{opacity:.55;cursor:not-allowed}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap} #notice,.meta{font-size:14px;color:#425b6d}
+details{margin-top:10px} summary{cursor:pointer} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.table{overflow:auto} table{border-collapse:collapse;font-size:14px} th,td{border:1px solid #d5e0e9;padding:5px 8px;text-align:left}
+</style>
+<main>
+<header><h1>DairyAnalytics Vanilla</h1><button id="reset" type="button">Новый диалог</button></header>
+<p>Задайте вопрос о данных. Уточнения можно отправлять в этом же диалоге.</p>
+<section id="chat" aria-live="polite"></section>
+<form id="form">
+<label for="question">Ваш вопрос</label>
+<textarea id="question" maxlength="4000" required placeholder="Введите вопрос или ответ на уточнение"></textarea>
+<div class="actions"><button id="submit" type="submit">Отправить</button><button type="button" id="cancel" hidden>Отменить</button><span id="notice" role="status"></span></div>
+</form>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const hash = new URLSearchParams(location.hash.slice(1));
+const incoming = new URLSearchParams(location.search).get('token') || hash.get('token');
+if (incoming) {
+  sessionStorage.setItem('vanilla.token', incoming);
+  history.replaceState(null, '', location.pathname);
+}
+const token = sessionStorage.getItem('vanilla.token');
+const savedThread = sessionStorage.getItem('vanilla.thread') || localStorage.getItem('vanilla.lastThread');
+let thread = /^[a-zA-Z0-9_-]{1,80}$/.test(savedThread || '') ? savedThread : newThread();
+rememberThread(thread);
+let job = null;
+const form = byId('form'), chat = byId('chat'), question = byId('question');
+const submit = byId('submit'), cancel = byId('cancel'), reset = byId('reset'), notice = byId('notice');
+if (!token) { submit.disabled = true; notice.textContent = 'Откройте ссылку из окна запуска.'; }
+else if (savedThread === thread) notice.textContent = 'Диалог сохранён. Можно продолжить вопросом или начать новый диалог.';
+function newThread() {
+  const id = crypto.randomUUID();
+  rememberThread(id);
+  return id;
+}
+function rememberThread(id) {
+  sessionStorage.setItem('vanilla.thread', id);
+  localStorage.setItem('vanilla.lastThread', id);
+}
+function append(parent, tag, value, className) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (value !== undefined) el.textContent = value;
+  parent.append(el);
+  return el;
+}
+function text(value) {
+  return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
+}
+async function request(path, data) {
+  const options = {headers: {Authorization: 'Bearer ' + token}, cache: 'no-store'};
+  if (data !== undefined) {
+    options.method = 'POST'; options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(path, options);
+  const out = await response.json();
+  if (!response.ok) throw new Error(out.error || 'Запрос не выполнен.');
+  return out;
+}
+function drawTable(parent, headers, rows) {
+  if (!headers.length || !rows.length) return;
+  const table = append(append(parent, 'div', undefined, 'table'), 'table');
+  const head = append(append(table, 'thead'), 'tr');
+  headers.forEach(value => append(head, 'th', text(value)));
+  const body = append(table, 'tbody');
+  rows.forEach(row => {
+    const tr = append(body, 'tr');
+    headers.forEach((key, idx) => append(tr, 'td', text(Array.isArray(row) ? row[idx] : row?.[key])));
+  });
+}
+function drawAnswer(parent, raw) {
+  const value = text(raw);
+  const lines = value.split(/\r?\n/);
+  const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(v => v.trim());
+  let index = 0, pending = [];
+  function flush() {
+    if (pending.length) append(parent, 'div', pending.join('\n'), 'answer');
+    pending = [];
+  }
+  while (index < lines.length) {
+    const headers = cells(lines[index]), rule = cells(lines[index + 1] || '');
+    if (headers.length > 1 && headers.length === rule.length && rule.every(v => /^:?-{3,}:?$/.test(v))) {
+      flush(); index += 2;
+      const rows = [];
+      while (index < lines.length && lines[index].includes('|') && cells(lines[index]).length === headers.length) {
+        rows.push(cells(lines[index++]));
+      }
+      if (rows.length) drawTable(parent, headers, rows);
+      else pending.push(headers.join(' | '));
+    } else pending.push(lines[index++]);
+  }
+  flush();
+}
+function render(card, status, result) {
+  const metrics = result.metrics || {};
+  const cost = metrics.cost_usd ?? metrics.estimated_cost_usd ?? metrics.usd ?? result.cost_usd;
+  const parts = [status.elapsed + ' с'];
+  if (cost != null && cost !== '' && Number.isFinite(Number(cost))) parts.push('расчётно $' + Number(cost).toFixed(9));
+  else parts.push('Стоимость не передана');
+  if (Number.isFinite(Number(metrics.input_tokens)) && Number.isFinite(Number(metrics.output_tokens))) {
+    parts.push('токены: ' + Number(metrics.input_tokens).toLocaleString('ru-RU') + ' вход / '
+      + Number(metrics.output_tokens).toLocaleString('ru-RU') + ' выход');
+  }
+  drawAnswer(card, result.answer ?? result.error ?? result.status ?? 'Агент не вернул ответ.');
+  const tables = result.tables || (result.table ? [result.table] : []);
+  if (Array.isArray(tables)) tables.forEach(table => {
+    if (!Array.isArray(table?.rows) || !table.rows.length) return;
+    if (table.title) append(card, 'p', text(table.title));
+    drawTable(card, table.columns || (Array.isArray(table.rows[0]) ? [] : Object.keys(table.rows[0])), table.rows);
+  });
+  append(card, 'p', parts.join(' · '), 'meta');
+  if (result.trace != null || Object.keys(metrics).length) {
+    const detail = append(card, 'details');
+    append(detail, 'summary', 'Трассировка и метрики');
+    append(detail, 'pre', JSON.stringify({trace: result.trace, knowledge: result.knowledge, metrics}, null, 2));
+  }
+}
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const value = question.value.trim();
+  if (!token || submit.disabled || !value) return;
+  submit.disabled = reset.disabled = true;
+  notice.textContent = 'Запускаю запрос…';
+  let card;
+  try {
+    rememberThread(thread);
+    const accepted = await request('/api/jobs', {question: value, thread_id: thread});
+    job = accepted.job_id; question.value = ''; cancel.hidden = false; cancel.disabled = false;
+    card = append(chat, 'article');
+    append(card, 'p', value, 'question');
+    const progress = append(card, 'p', 'Агент работает…', 'meta');
+    for (;;) {
+      const status = await request('/api/jobs/' + job);
+      if (status.status === 'done') {
+        progress.remove(); render(card, status, status.result || {}); break;
+      }
+      progress.textContent = (status.status === 'cancelling' ? 'Отменяю… ' : 'Агент работает… ') + status.elapsed + ' с';
+      await new Promise(resolve => setTimeout(resolve, 750));
+    }
+    notice.textContent = '';
+  } catch (error) {
+    notice.textContent = error.message || 'Ошибка соединения.';
+  } finally {
+    job = null; cancel.hidden = true; submit.disabled = reset.disabled = false;
+    question.focus();
+  }
+});
+cancel.addEventListener('click', async () => {
+  if (!job) return;
+  cancel.disabled = true;
+  try { await request('/api/jobs/' + job + '/cancel', {}); }
+  catch (error) { notice.textContent = error.message; cancel.disabled = false; }
+});
+reset.addEventListener('click', () => {
+  if (job) return;
+  thread = newThread(); chat.replaceChildren(); notice.textContent = '';
+  question.focus();
+});
+</script>
+</html>
+

@@ -1,0 +1,23 @@
+# Local Python runtime
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local secrets, databases, logs and rollback snapshots
+.env*
+*.sqlite*
+*.log
+rollback-*/
+state/traces/
+state/trials/
+
+# Per-instance or user-specific agent state and raw conversation/tool data
+state/workspace/preferences/
+state/workspace/conversation_history/
+state/workspace/large_tool_results/
+state/workspace/reference/schema/
+
+# Live experiment outputs and private operational history
+VANILLA_SCHEMA_ONLY_RESULTS.json
+VANILLA_EXPERIMENT_REPORT_RU.md
+ROADMAP.md
