@@ -6,9 +6,13 @@ if($Check){
  & (Join-Path $root '.venv/Scripts/python.exe') -B -X utf8 (Join-Path $root 'check_vanilla_startup.py')
  exit $LASTEXITCODE
 }
-$protected=Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Local/DairyAnalytics/deepseek-key.dpapi'
-if(!(Test-Path -LiteralPath $protected)){$protected=Join-Path $env:LOCALAPPDATA 'DairyAnalytics/deepseek-key.dpapi'}
+$profileRoot=Join-Path $env:LOCALAPPDATA 'DairyAnalyticsVanilla'
+$protected=Join-Path $profileRoot 'deepseek-key.dpapi'
+$protectedProfile=Join-Path $profileRoot 'ugk-profile.dpapi'
+if(!(Test-Path -LiteralPath $protected)){throw 'Ключ Vanilla не настроен. Запусти Set-VanillaCredentials.ps1.'}
+if(!(Test-Path -LiteralPath $protectedProfile)){throw 'Профиль MCP Vanilla не настроен. Запусти Set-VanillaCredentials.ps1.'}
 $credential=[IntPtr]::Zero
+$profileCredential=[IntPtr]::Zero
 function New-StartInfo([string]$script){
  $p=[Diagnostics.ProcessStartInfo]::new()
  $p.FileName=Join-Path $root '.venv/Scripts/python.exe'
@@ -18,11 +22,14 @@ function New-StartInfo([string]$script){
  $p.ArgumentList.Add((Join-Path $root $script))
  $p.Environment['PYTHONUTF8']='1'
  $p.Environment['DEEPSEEK_API_KEY']=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($credential)
+ $p.Environment['DAIRY_UGK_PRIVATE_ACCESS']=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($profileCredential)
  return $p
 }
 try {
  $secret=(Get-Content -LiteralPath $protected -Raw).Trim() | ConvertTo-SecureString
  $credential=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($secret)
+ $profileSecret=(Get-Content -LiteralPath $protectedProfile -Raw).Trim() | ConvertTo-SecureString
+ $profileCredential=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($profileSecret)
  if(!$Trials){
   $p=New-StartInfo 'vanilla_web.py'
   $p.ArgumentList.Add('--port')
@@ -32,6 +39,7 @@ try {
   $p.RedirectStandardOutput=$true
   $child=[Diagnostics.Process]::Start($p)
   $null=$p.Environment.Remove('DEEPSEEK_API_KEY')
+  $null=$p.Environment.Remove('DAIRY_UGK_PRIVATE_ACCESS')
   $ready=$child.StandardOutput.ReadLineAsync()
   if(!$ready.Wait(12000) -or $ready.Result -notmatch 'http://127\.0\.0\.1:(\d+)/\?token='){throw 'VANILLA_WEB_NOT_READY'}
   Write-Output "Vanilla запущен на http://127.0.0.1:$($Matches[1])/ и открыл вкладку с локальной авторизацией."
@@ -57,6 +65,7 @@ try {
   $p.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
   $child=[Diagnostics.Process]::Start($p)
   $null=$p.Environment.Remove('DEEPSEEK_API_KEY')
+  $null=$p.Environment.Remove('DAIRY_UGK_PRIVATE_ACCESS')
   $child.StandardInput.Write((@{question=$q;thread_id=[guid]::NewGuid().ToString('N')} | ConvertTo-Json -Compress))
   $child.StandardInput.Close()
   try {
@@ -71,4 +80,5 @@ try {
  }
 }finally{
  if($credential -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($credential)}
+ if($profileCredential -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($profileCredential)}
 }

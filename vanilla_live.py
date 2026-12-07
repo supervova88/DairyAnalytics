@@ -6,14 +6,10 @@ import json
 import os
 from pathlib import Path
 import re
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
-INFRA = ROOT.parent / "DairyAnalytics" / "experiments" / "deepagents"
-sys.path.insert(0, str(INFRA))
-
-from ugk_source_load import SourceLoadPolicy
+from vanilla_source_load import SourceLoadPolicy
 from vanilla_ugk_profile import load_work_profile
 
 TOOLS = {"get_metadata", "execute_query"}

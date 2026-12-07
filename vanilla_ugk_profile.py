@@ -1,10 +1,9 @@
-"""Local UGK profile resolution. No network, logging, or model access."""
+"""Resolve Vanilla's own local UGK profile. No network or logging."""
 import base64
 import json
 import os
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from urllib.parse import urlparse
 
 _KEYS = {"MCP_SERVER_URL", "MCP_AUTH_MODE", "MCP_ACCESS_TOKEN"}
@@ -22,12 +21,7 @@ def load_work_profile() -> LocalProfile:
         if not isinstance(values, dict) or set(values) != _KEYS or not all(isinstance(v, str) for v in values.values()):
             raise ValueError("invalid profile")
     else:
-        env_file = Path(__file__).resolve().parent.parent / "AnalyticHarness" / ".env"
-        values = {}
-        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
-            name, sep, val = line.partition("=")
-            if sep and name.strip() in _KEYS:
-                values[name.strip()] = val.strip().strip("\"'")
+        raise ValueError("Vanilla MCP profile is missing; run Set-VanillaCredentials.ps1")
     url = values.get("MCP_SERVER_URL", "")
     u = urlparse(url)
     if u.scheme != "https" or not u.hostname or u.username or u.password or u.path != "/UGK/hs/mcp" or u.query or u.fragment:
